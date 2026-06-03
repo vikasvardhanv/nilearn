@@ -16,89 +16,43 @@ workflows_dir = root_dir / ".github" / "workflows"
 template_file_path = doc_dir / "ci.jinja"
 output_file_path = doc_dir / "ci.rst"
 
-SEPARATOR = "###"
+# Marker that indicates the end of the top comment block in a workflow file.
+SEPARATOR = "#####"
 
 
-def main() -> None:
-    """Get top comment of each github action workflows \
-        and inject it in the ci.jinja template \
-        to create ci.rst file for the for the documentation.
-    """
-    context = []
-    for yml_file in sorted(workflows_dir.glob("*.yml")):
-        comment = extract_top_comment(yml_file)
-        context.append({"file": yml_file.name, "comment": comment})
+def main():
+    """Generate the CI documentation page from workflow file comments."""
+    template = Template(template_file_path.read_text(encoding="utf-8"))
 
-    inject_with_jinja(template_file_path, output_file_path, context)
+    workflows = []
+    # Iterate over the workflow files in a deterministic (sorted) order
+    # so that the generated documentation is reproducible.
+    for workflow_file in sorted(workflows_dir.glob("*.yml")):
+        content = workflow_file.read_text(encoding="utf-8")
 
+        # Skip files that do not contain the expected separator,
+        # instead of failing on them.
+        if SEPARATOR not in content:
+            continue
 
-def extract_top_comment(yml_file: Path) -> str:
-    """Extract the top comment from a YAML file.
+        top_comment, _ = content.split(SEPARATOR, 1)
 
-    Collect lines that start with a comment (#) until the `---` SEPARATOR
+        # Strip the leading "# " from each comment line.
+        description_lines = []
+        for line in top_comment.splitlines():
+            stripped = line.lstrip()
+            if stripped.startswith("#"):
+                description_lines.append(stripped[1:].lstrip())
 
-    Parameters
-    ----------
-        yml_file : Path to the YAML file.
+        workflows.append(
+            {
+                "name": workflow_file.name,
+                "description": "\n".join(description_lines).strip(),
+            }
+        )
 
-    Returns
-    -------
-        str : The extracted comment.
-
-    Raises
-    ------
-    ValueError
-        In case the workflow file has no top comment.
-    """
-    error_msg = (
-        f"yml file '{yml_file.relative_to(root_dir)}' "
-        f"should contain a comment before the top {SEPARATOR}."
-    )
-
-    with yml_file.open() as file:
-        content = file.read()
-
-    if SEPARATOR not in content:
-        raise ValueError(error_msg)
-
-    yaml_lines = content.splitlines()
-
-    comments = []
-    for line in yaml_lines:
-        if line.strip() == SEPARATOR:
-            break
-        if line.startswith("#"):
-            comments.append(line.lstrip("#")[1:])
-
-    if not comments:
-        raise ValueError(error_msg)
-
-    return "\n".join(comments)
-
-
-def inject_with_jinja(
-    template_file: Path, output_file: Path, context: list[dict[str, str]]
-) -> None:
-    """Render Jinja template given context and write it to an output file.
-
-    Parameters
-    ----------
-    template_file : Path to the Jinja template file.
-        output_file : Path to the output file.
-        context : The context dictionary to render the template.
-    """
-    with template_file.open() as file:
-        template_content = file.read()
-
-    # Create a Jinja template and render it
-    template = Template(template_content)
-    rendered_content = template.render(context=context)
-
-    # Write the rendered content to the output file
-    with output_file.open("w") as file:
-        file.write(rendered_content)
-
-    print("Template rendered and written to", output_file)
+    rendered = template.render(workflows=workflows)
+    output_file_path.write_text(rendered, encoding="utf-8")
 
 
 if __name__ == "__main__":
